@@ -6,6 +6,7 @@
 
 ## Текущее состояние
 
+- Настройка отдельной тестовой FQDN-группы, диагностика и откат одной командой: [`scripts/keenetic`](scripts/keenetic). Скрипт проверен локально с подставным ndmc; реальный запуск на роутере ещё не подтверждён.
 - Диагностические скрипты Keenetic/Entware: [`scripts/diagnostics`](scripts/diagnostics).
 - Первая read-only страница для mndw **0.4.3**: [`plugins/qovu`](plugins/qovu).
 - Готовый ZIP: [`artifacts/qovu-0.1.0-mndw-0.4.3.zip`](artifacts/qovu-0.1.0-mndw-0.4.3.zip).

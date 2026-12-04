@@ -25,8 +25,16 @@ run date -u
 
 if command -v ip >/dev/null 2>&1; then
     section 'Tunnel interface'
-    run ip -s link show dev opkgtun0
+    run ip link show dev opkgtun0
     run ip addr show dev opkgtun0
+    # Keenetic BusyBox ip may not support -s. Read Linux counters directly.
+    for counter in rx_packets tx_packets rx_bytes tx_bytes rx_errors tx_errors rx_dropped tx_dropped; do
+        counter_path="/sys/class/net/opkgtun0/statistics/$counter"
+        if [ -r "$counter_path" ]; then
+            printf '%s=' "$counter"
+            cat "$counter_path"
+        fi
+    done
     section 'Policy routing'
     run ip rule show
     run ip route show table main
