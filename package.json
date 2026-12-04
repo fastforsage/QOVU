@@ -1,0 +1,1 @@
+{"name":"qovu-workspace","private":true,"type":"module","scripts":{"test":"node --test plugins/qovu/tests/*.test.mjs","validate":"mndw validate plugins/qovu","pack":"mndw zip plugins/qovu"},"devDependencies":{"@mndw/cli":"0.4.3","@mndw/sdk":"0.4.3","happy-dom":"20.11.1","node":"22.22.0"}}

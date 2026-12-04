@@ -1,0 +1,10 @@
+{
+  "manifestVersion": 1,
+  "name": "qovu",
+  "version": "0.1.0",
+  "type": "page",
+  "label": "QOVU",
+  "description": "Read-only router and tunnel diagnostics. No routing changes.",
+  "route": "/qovu",
+  "entry": "index.js"
+}
