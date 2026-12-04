@@ -1,0 +1,22 @@
+# ARCHIVAL PROTOTYPE: no TLS or enforced session authentication. Do not expose publicly.
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cdn-server:latest
+    container_name: cdn-server
+    network_mode: host
+    privileged: true
+    volumes:
+      - /dev/net/tun:/dev/net/tun
+    restart: unless-stopped
+    command:
+      - "-listen=:50051"
+      - "-pool=10.0.1.0/24"
+      - "-tun=tun-srv"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

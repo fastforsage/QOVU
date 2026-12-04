@@ -1,0 +1,37 @@
+syntax = "proto3";
+package cdn.v3;
+option go_package = "cdn-client/pb;pb";
+
+message RegisterRequest { string session_token = 1; }
+message RegisterResponse {
+  string assigned_ip = 1;
+  string gateway = 2;
+  int32 prefix_len = 3;
+}
+message StreamRequest {
+  string session_token = 1;
+  int64 offset = 2;
+}
+message ContentChunk {
+  string session_id = 1;
+  int64 seq = 2;
+  int64 ts_unix_ms = 3;
+  repeated int32 metrics = 4;
+  repeated bytes payload = 5;
+  string checksum = 6;
+  int64 server_offset = 7;
+  bool do_reset = 8;
+}
+message PacketBatch {
+  string session_token = 1;
+  int64 ts_unix_ms = 2;
+  bytes packet_blob = 3;
+  repeated int32 prefix_len = 4;
+  string checksum = 5;
+}
+message SendResponse { bool ok = 1; }
+service ContentDelivery {
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+  rpc Stream(StreamRequest) returns (stream ContentChunk);
+  rpc Send(PacketBatch) returns (SendResponse);
+}
