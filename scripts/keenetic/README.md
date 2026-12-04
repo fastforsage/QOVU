@@ -99,6 +99,37 @@ python3 scripts/keenetic/test_router.py
 TEST_SHELL='busybox ash' python3 scripts/keenetic/test_router.py
 ```
 
-8 сценариев: apply/rollback, error с exit 0, чужая группа, повторный apply, невалидные аргументы, read-only diagnose/отсутствие полного конфига, lock, повтор после неудачного rollback. Подставные команды не обращаются к сети. Это не эмулятор KeeneticOS и не подтверждение синтаксиса на конкретной прошивке.
+9 сценариев: apply/rollback, error с exit 0, чужая группа, повторный apply, невалидные аргументы, read-only diagnose/отсутствие полного конфига, lock, повтор после неудачного rollback, определение владельца DNS/DHCP-сокетов через подставной /proc без чтения cmdline. Подставные команды не обращаются к сети. Это не эмулятор KeeneticOS и не подтверждение синтаксиса на конкретной прошивке.
 
-`QOVU_NDMC` и `QOVU_STATE_DIR` предусмотрены для локальных тестов; на роутере не задавать без необходимости.
+`QOVU_NDMC`, `QOVU_STATE_DIR` и `QOVU_PROC_ROOT` предусмотрены для локальных тестов; на роутере не задавать без необходимости.
+
+## DNS-аудит v2
+
+```sh
+sh /opt/qovu-router.sh dns-audit
+```
+
+Read-only, без активных запросов. Включён также в `diagnose`.
+Показывает UDP/TCP listeners с PID, а при отсутствии поддержки `netstat -p`
+сопоставляет inode портов 53 и 67 из `/proc/net/*` с `/proc/PID/fd`.
+Читает только имя процесса и путь executable, не аргументы командной строки.
+Отдельно показывает имена DNS init-скриптов и только выбранные bind-настройки
+из стандартного `/opt/etc/dnsmasq.conf`; не раскрывает полный конфиг.
+
+Наблюдение с реального устройства: apply принят, OPKG-группа включена,
+но доменные IP отсутствуют; `pidof ndnproxy` пустой, `dnsmasq` работает,
+порт 53 занят неизвестным по первому отчёту владельцем. **Это ещё не доказанный
+конфликт сокетов.** Требуется аудит владельцев. dnsmasq может одновременно
+обслуживать DHCP, поэтому автоматического stop/kill/reboot скрипт не делает.
+
+Обновление ветки в клоне с ограниченным refspec:
+
+```sh
+git -C /opt/src/QOVU fetch origin feat/keenetic-routing-scripts:refs/remotes/origin/feat/keenetic-routing-scripts
+```
+
+Безопасное извлечение скрипта (не обнуляет рабочий файл при ошибке Git):
+
+```sh
+git -C /opt/src/QOVU show origin/feat/keenetic-routing-scripts:scripts/keenetic/qovu-router.sh > /opt/qovu-router.sh.tmp && test -s /opt/qovu-router.sh.tmp && sh -n /opt/qovu-router.sh.tmp && mv /opt/qovu-router.sh.tmp /opt/qovu-router.sh
+```

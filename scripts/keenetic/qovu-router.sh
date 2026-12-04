@@ -10,6 +10,7 @@ NDMC=${QOVU_NDMC:-/bin/ndmc}
 STATE=${QOVU_STATE_DIR:-/opt/var/lib/qovu-routing}
 LOCK="${STATE}.lock"
 DOMAIN=2ip.io
+PROCROOT=${QOVU_PROC_ROOT:-/proc}
 LOCKED=0
 TRANSACTION=0
 
@@ -19,6 +20,7 @@ usage() {
     cat <<'EOF'
 QOVU Keenetic routing helper
   sh qovu-router.sh diagnose          Read-only report (no DNS/ping probes)
+  sh qovu-router.sh dns-audit         Read-only DNS/DHCP socket ownership
   sh qovu-router.sh apply [domain]    Own group QOVU_AUTO -> OpkgTun0;
                                      request OPKG FQDN resolution
   sh qovu-router.sh status            Read-only group/interface state
@@ -108,8 +110,99 @@ status() {
     header 'Tunnel interface (up is NOT proof of gRPC health)'
     ndm "show interface $IFACE" || :
 }
+dns_audit() {
+    header 'QOVU DNS audit v2 — READ ONLY'
+    say 'No service stops/restarts, DNS probes or configuration writes.'
+    say 'A running dnsmasq may also provide DHCP; never stop it blindly.'
+    header 'DNS override and DNS service configuration'
+    if CONFIG=$(ndm 'show running-config'); then
+        SELECTED=$(printf '%s\n' "$CONFIG" | awk '
+          /^[ \t]*(no )?opkg dns-override[ \t]*$/ {print}
+          /^[ \t]*(no )?service dns-proxy[ \t]*$/ {print}
+          /^dns-proxy[ \t]*$/ {print}
+        ')
+        if [ -n "$SELECTED" ]; then printf '%s\n' "$SELECTED"; else say 'No selected explicit lines (absence is not proof of runtime state).'; fi
+    else
+        say 'Cannot inspect configuration; full output suppressed.'
+    fi
+    unset CONFIG SELECTED
+    header 'DNS processes: name / PID / executable only'
+    for NAME in ndnproxy dnsmasq AdGuardHome; do
+        PIDS=$(pidof "$NAME" 2>/dev/null)
+        if [ -z "$PIDS" ]; then say "$NAME: not found"; continue; fi
+        for PID in $PIDS; do
+            printf '%s pid=%s exe=' "$NAME" "$PID"
+            readlink "$PROCROOT/$PID/exe" 2>/dev/null || say 'unavailable'
+        done
+    done
+    header 'UDP listeners with process owners (may be unsupported by netstat)'
+    if command -v netstat >/dev/null 2>&1; then
+        readrun netstat -lnup
+        header 'TCP listeners with process owners'
+        readrun netstat -lntp
+    fi
+    header 'Kernel port 53 and DHCP port 67 sockets (hex addresses)'
+    INODES=''
+    for PROTO in udp udp6 tcp tcp6; do
+        TABLE="$PROCROOT/net/$PROTO"
+        [ -r "$TABLE" ] || continue
+        ROWS=$(awk 'NR>1 && toupper($2) ~ /:(0035|0043)$/ {print "local=" $2, "state=" $4, "inode=" $10}' "$TABLE")
+        if [ -n "$ROWS" ]; then printf '%s\n%s\n' "$PROTO:" "$ROWS"; fi
+        IDS=$(awk 'NR>1 && toupper($2) ~ /:(0035|0043)$/ {print $10}' "$TABLE")
+        INODES="$INODES $IDS"
+    done
+    # Normalize whitespace for exact inode membership; avoids dependence on netstat -p.
+    INODES=$(printf '%s\n' "$INODES" | tr '\n' ' ')
+    header 'Owners of those sockets from /proc (no command-line arguments)'
+    FOUND=0
+    for DIR in "$PROCROOT"/[0-9]*; do
+        [ -d "$DIR/fd" ] || continue
+        MATCHES=''
+        for FD in "$DIR"/fd/*; do
+            TARGET=$(readlink "$FD" 2>/dev/null) || continue
+            case "$TARGET" in
+                'socket:['*']')
+                    INODE=${TARGET#socket:[}
+                    INODE=${INODE%]}
+                    case " $INODES " in *" $INODE "*) MATCHES="$MATCHES $INODE";; esac
+                    ;;
+            esac
+        done
+        if [ -n "$MATCHES" ]; then
+            FOUND=1
+            printf 'pid=%s sockets=%s name=' "${DIR##*/}" "$MATCHES"
+            if [ -r "$DIR/comm" ]; then cat "$DIR/comm"; else say 'unavailable'; fi
+            printf 'exe='
+            readlink "$DIR/exe" 2>/dev/null || say 'unavailable'
+        fi
+    done
+    [ "$FOUND" -eq 1 ] || say 'No owners mapped. Root/proc permissions or a process race may prevent mapping.'
+    header 'Entware DNS init filenames only (not contents, not executed)'
+    for FILE in /opt/etc/init.d/*; do
+        [ -f "$FILE" ] || continue
+        case "${FILE##*/}" in *dns*|*DNS*|*kvas*|*Kvas*|*AdGuard*) printf '%s\n' "$FILE";; esac
+    done
+    header 'Selected default dnsmasq bind settings (not full config)'
+    FILE=/opt/etc/dnsmasq.conf
+    if [ -r "$FILE" ]; then
+        awk '
+          /^[ \t]*#/ {next}
+          /^[ \t]*(port|listen-address|interface|except-interface|bind-interfaces|bind-dynamic|conf-file|conf-dir)([ \t]*=|[ \t]*$)/ {print}
+          /^[ \t]*dhcp-range[ \t]*=/ {dhcp=1}
+          END {if (dhcp) print "DHCP range configured: yes (values suppressed)"}
+        ' "$FILE"
+    else
+        say 'Default dnsmasq.conf not readable; dnsmasq may use another config.'
+    fi
+    say 'Included/alternate configs and command-line overrides are not read automatically.'
+    header 'Interpretation'
+    say 'If dnsmasq owns port 53 and ndnproxy is absent, requests bypass the native DNS process.'
+    say 'That is consistent with empty FQDN groups; socket ownership must be confirmed.'
+    say 'Do not kill dnsmasq or reboot as an automatic repair. Preserve working DNS/DHCP first.'
+}
+
 diagnose() {
-    header 'QOVU router diagnostic v1 — READ ONLY'
+    header 'QOVU router diagnostic v2 — READ ONLY'
     date -u
     say 'No probes, resets, writes, restarts or full running-config output.'
     say 'Contains IP/network metadata; review before sharing.'
@@ -141,6 +234,7 @@ diagnose() {
     done
     header 'UDP listeners (including port 53)'
     if command -v netstat >/dev/null 2>&1; then readrun netstat -lnu; else say 'netstat not found'; fi
+    dns_audit
     status
     header 'Kernel interface / counters'
     readrun ip addr show dev opkgtun0
@@ -206,13 +300,14 @@ ACTION=$1
 shift
 case "$ACTION" in
     apply) [ "$#" -le 1 ] || fail 'Too many arguments'; DOMAIN=${1:-2ip.io};;
-    diagnose|status|rollback) [ "$#" -eq 0 ] || fail 'Unexpected arguments';;
+    diagnose|dns-audit|status|rollback) [ "$#" -eq 0 ] || fail 'Unexpected arguments';;
     -h|--help|help) usage; exit 0;;
     *) usage; exit 2;;
 esac
 [ -x "$NDMC" ] || fail "ndmc is not executable: $NDMC"
 case "$ACTION" in
     diagnose) diagnose;;
+    dns-audit) dns_audit;;
     status) status;;
     apply) apply;;
     rollback)

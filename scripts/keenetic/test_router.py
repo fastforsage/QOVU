@@ -47,6 +47,9 @@ class RouterTests(unittest.TestCase):
         self.env = dict(os.environ, QOVU_NDMC=str(self.ndmc),
                         QOVU_STATE_DIR=str(self.root/'state'), MOCK_ROOT=str(self.root),
                         PATH=str(self.bin)+':'+os.environ['PATH'])
+        self.proc = self.root/'proc'
+        (self.proc/'net').mkdir(parents=True)
+        self.env['QOVU_PROC_ROOT'] = str(self.proc)
         self.shell = os.environ.get('TEST_SHELL', '/bin/sh').split()
 
     def tearDown(self):
@@ -104,6 +107,29 @@ class RouterTests(unittest.TestCase):
     def test_diagnose_no_writes_no_secret_config(self):
         r = self.run_script('diagnose')
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn('NEVER_PRINT_SECRET', r.stdout+r.stderr)
+        self.assertTrue(all(c.startswith('show ') for c in self.calls()))
+        self.assertFalse((self.root/'state').exists())
+
+    def test_dns_audit_maps_socket_without_arguments(self):
+        (self.proc/'net/udp').write_text(
+            'sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n'
+            '0: 00000000:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 12345\n'
+            '1: 00000000:0043 00000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 12346\n')
+        pid = self.proc/'2129'
+        (pid/'fd').mkdir(parents=True)
+        (pid/'fd/7').symlink_to('socket:[12345]')
+        (pid/'fd/8').symlink_to('socket:[12346]')
+        (pid/'exe').symlink_to('/opt/sbin/dnsmasq')
+        (pid/'comm').write_text('dnsmasq\n')
+        (pid/'cmdline').write_text('NEVER_READ_CMDLINE_SECRET')
+        r = self.run_script('dns-audit')
+        self.assertEqual(r.returncode, 0, r.stdout+r.stderr)
+        self.assertIn('pid=2129 sockets=', r.stdout)
+        self.assertIn('12345', r.stdout)
+        self.assertIn('12346', r.stdout)
+        self.assertIn('exe=/opt/sbin/dnsmasq', r.stdout)
+        self.assertNotIn('NEVER_READ_CMDLINE_SECRET', r.stdout+r.stderr)
         self.assertNotIn('NEVER_PRINT_SECRET', r.stdout+r.stderr)
         self.assertTrue(all(c.startswith('show ') for c in self.calls()))
         self.assertFalse((self.root/'state').exists())
